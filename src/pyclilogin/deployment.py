@@ -53,6 +53,8 @@ from .errors import NotConfigured
 from .provider import USER_AGENT
 from .provider import http_client
 
+# The login's keys, each one a file key and the `Deployment` field holding its
+# `Setting`. Every site that walks the keys reads them from here.
 KEYS = ('api', 'issuer', 'client_id')
 
 # The command group a CLI's login, logout, token and status live under, unless
@@ -119,7 +121,8 @@ class Deployment:
     token_command: tuple[str, ...] = ()
 
     def settings(self):
-        return (('api', self.api), ('issuer', self.issuer), ('client_id', self.client_id))
+        """Each of `KEYS` and its `Setting`, in that order."""
+        return tuple((key, getattr(self, key)) for key in KEYS)
 
     def hands_tokens(self):
         """Whether the file's token_command hands this CLI its tokens, so it has no login of its own."""
@@ -198,13 +201,10 @@ def load_deployment(product, api='', *, user_agent=USER_AGENT, product_keys=None
     login_command = login_command or login_command_for(product)
     path = config_path(product)
     file = read_config_file(path, product_keys)
-    deployment = Deployment(
-        path=path,
-        api=Setting(api, Source.COMMAND_LINE) if api else from_file(file, 'api', path),
-        issuer=from_file(file, 'issuer', path),
-        client_id=from_file(file, 'client_id', path),
-        token_command=tuple(file.get(TOKEN_COMMAND, ())),
-    )
+    settings = {key: from_file(file, key, path) for key in KEYS}
+    if api:
+        settings['api'] = Setting(api, Source.COMMAND_LINE)
+    deployment = Deployment(path=path, **settings, token_command=tuple(file.get(TOKEN_COMMAND, ())))
     missing = deployment.missing()
     if missing:
         raise NotConfigured(f'not configured: {path} sets no {" or ".join(missing)}; run `{login_command} <url>`', deployment)

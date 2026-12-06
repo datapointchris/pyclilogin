@@ -293,12 +293,7 @@ def add_auth_commands(
 
 def pointed_at(resolved):
     """Where the CLI is pointed, the fields every status report's JSON opens with."""
-    return {
-        'config_file': str(resolved.path),
-        'api': resolved.api.value,
-        'client_id': resolved.client_id.value,
-        'issuer': resolved.issuer.value,
-    }
+    return {'config_file': str(resolved.path), **{key: setting.value for key, setting in resolved.settings()}}
 
 
 def person_status(product, as_json, resolved, unconfigured):
