@@ -51,10 +51,11 @@ from .errors import LoginError
 from .errors import NotConfigured
 from .errors import NotLoggedIn
 from .errors import ProviderUnreachable
-from .errors import TokenRefused
+from .errors import ServiceRefused
 from .product import Credential
 from .product import Product
 from .provider import DevicePrompt
+from .session import ServiceTokenSource
 from .store import Backend
 
 EXIT_FAILED = 1
@@ -356,10 +357,9 @@ def service_status(product, as_json, resolved):
         'answer': '',
     }
     try:
-        provider.client_credentials(product.client_secret())
-    except TokenRefused as error:
-        detail = f' ({error.description})' if error.description else ''
-        report['answer'] = f'Service client refused by {provider.issuer}: {error.error}{detail}. {product.service_repair()}'
+        ServiceTokenSource(provider, product.client_secret(), product.service_repair()).token()
+    except ServiceRefused as error:
+        report['answer'] = str(error)
     except ProviderUnreachable as error:
         report['answer'] = f'Service client configured, but {provider.issuer} could not be reached: {error}'
     else:
