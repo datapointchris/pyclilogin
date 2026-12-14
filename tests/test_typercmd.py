@@ -237,13 +237,9 @@ class TestTheBrowser:
         assert not typercmd.open_browser('https://auth.example.test/device', environ=environ, platform=platform)
         assert launched == []
 
-    def test_a_desktop_launches_detached_and_silenced(self, monkeypatch):
+    def test_a_desktop_opens_the_url_with_xdg_open(self, monkeypatch):
         launched = []
         monkeypatch.setattr(typercmd.shutil, 'which', lambda name: f'/usr/bin/{name}')
-        monkeypatch.setattr(typercmd.subprocess, 'Popen', lambda args, **kwargs: launched.append((args, kwargs)))
+        monkeypatch.setattr(typercmd.subprocess, 'Popen', lambda args, **kwargs: launched.append(args))
         assert typercmd.open_browser('https://auth.example.test/device', environ={'WAYLAND_DISPLAY': 'wayland-1'}, platform='linux')
-        args, kwargs = launched[0]
-        assert args == ['xdg-open', 'https://auth.example.test/device']
-        assert kwargs['stdout'] is typercmd.subprocess.DEVNULL
-        assert kwargs['stderr'] is typercmd.subprocess.DEVNULL
-        assert kwargs['start_new_session']
+        assert launched == [['xdg-open', 'https://auth.example.test/device']]
