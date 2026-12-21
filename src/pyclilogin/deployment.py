@@ -31,13 +31,11 @@ refused before anything is sent.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses as dc
 import enum
 import json
 import os
 import socket
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from dataclasses import field
@@ -47,6 +45,7 @@ from urllib.parse import urlunsplit
 
 import httpx2
 
+from . import atomic_write
 from .errors import ConfigRefused
 from .errors import MetadataRefused
 from .errors import NotConfigured
@@ -158,12 +157,16 @@ class Deployment:
         lines = ''.join(f'{key} = {toml_string(value)}\n' for key, value in missing.items())
         try:
             existing = self.path.read_text()
+            # An existing file keeps its mode. A new one is 0644, because the
+            # file holds addresses and a client name but never a secret.
+            mode = self.path.stat().st_mode & 0o777
         except FileNotFoundError:
-            existing = ''
+            existing, mode = '', 0o644
         except OSError as error:
             raise ConfigRefused(f'cannot read {self.path}: {error}') from error
         try:
-            write_atomically(self.path, lines + ('\n' + existing if existing else ''))
+            content = lines + ('\n' + existing if existing else '')
+            atomic_write.replace(self.path, content, directory_mode=0o755, file_mode=mode)
         except OSError as error:
             raise ConfigRefused(f'cannot write {self.path}: {error}') from error
 
@@ -442,26 +445,3 @@ def symlink_on_path(path):
         if candidate.is_symlink():
             return candidate
     return None
-
-
-def write_atomically(path, content):
-    """Replace `path` through a rename, so a reader never sees half a file.
-
-    An existing file keeps its mode. A new one is 0644, because the file holds
-    addresses and a client name but never a secret.
-    """
-    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    try:
-        mode = path.stat().st_mode & 0o777
-    except FileNotFoundError:
-        mode = 0o644
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix='.config.toml.')
-    try:
-        with os.fdopen(descriptor, 'w') as handle:
-            handle.write(content)
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary)
-        raise

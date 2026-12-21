@@ -28,9 +28,7 @@ from __future__ import annotations
 
 import enum
 import json
-import os
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -38,6 +36,7 @@ from typing import Protocol
 import keyring
 import keyring.errors
 
+from . import atomic_write
 from .errors import KeyringRefused
 from .errors import NotLoggedIn
 from .errors import StoreFailed
@@ -166,21 +165,12 @@ def stored_token(data, where):
 
 
 def write(path, tokens):
-    """Replace the file atomically, created 0600 and set 0600 again explicitly.
+    """Replace the file atomically at mode 0600, in a directory created 0700.
 
-    The chmod is the line keeping the token from being world-readable, so it is
-    stated rather than left as a property of `mkstemp`.
+    The mode is passed explicitly because it is what keeps the token from being
+    world-readable, so it is stated rather than left as a property of `mkstemp`.
     """
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor, staging = tempfile.mkstemp(dir=path.parent, prefix='.token-', suffix='.json')
-    try:
-        with os.fdopen(descriptor, 'w') as handle:
-            json.dump(tokens, handle, indent=2)
-        os.chmod(staging, 0o600)
-        os.replace(staging, path)
-    finally:
-        if os.path.exists(staging):
-            os.unlink(staging)
+    atomic_write.replace(path, json.dumps(tokens, indent=2), directory_mode=0o700, file_mode=0o600)
 
 
 class TokenStore:

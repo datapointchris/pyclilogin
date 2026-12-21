@@ -22,6 +22,7 @@ behavior changed here is checked against goclilogin first.
 | `deployment.py` | The config file: `load_deployment`, `deployment_for_login` with RFC 9728 discovery, `Deployment.save`, `write_deployment` |
 | `provider.py` | Discovery, the device grant, refresh and client credentials over `httpx2`, and `Token` |
 | `store.py` | `TokenStore` over the keyring and the mode-600 file, and the keyring diagnosis |
+| `atomic_write.py` | `replace`: the one atomic write, through a staging file and a rename, that the token file and the config file both use |
 | `session.py` | The refresh lock, `TokenSource`, `ServiceTokenSource`, `CommandTokenSource` |
 | `product.py` | `Product`: one CLI's name, keyring service and secret variable, building the rest |
 | `typercmd.py` | The typer `auth` commands. The only module importing typer |
