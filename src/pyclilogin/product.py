@@ -38,6 +38,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from typing import assert_never
 
 import keyring
 
@@ -192,9 +193,12 @@ class Product:
                 return f'Check what token_command in {resolved.path} hands out: `{shlex.join(resolved.token_command)}`.'
             case Credential.SERVICE:
                 return self.service_repair()
-        return f'Run `{self.login_command()}`.'
+            case Credential.PERSON:
+                return f'Run `{self.login_command()}`.'
+            case _ as unmatched:
+                assert_never(unmatched)
 
-    def credential(self, resolved):
+    def credential(self, resolved) -> Credential:
         """Which of the three ways this machine gets its token applies, for every command to act on.
 
         The file's token_command comes first, then the service secret, then a
@@ -224,10 +228,13 @@ class Product:
                 return CommandTokenSource(resolved.token_command, resolved.path)
             case Credential.PERSON:
                 return TokenSource(self.provider(resolved), self.store(), client_id, self.resolved_state_dir())
-        if not service_scopes:
-            raise ServiceUnscoped(
-                f'${self.client_secret_variable} is set, so {self.name} authenticates as service client {client_id}. '
-                'A service client asks for the scope its command names, and this command names none. '
-                f"Run it with a person's `{self.login_command()}`, with ${self.client_secret_variable} unset."
-            )
-        return ServiceTokenSource(self.provider(resolved, service_scopes), self.client_secret(), self.service_repair())
+            case Credential.SERVICE:
+                if not service_scopes:
+                    raise ServiceUnscoped(
+                        f'${self.client_secret_variable} is set, so {self.name} authenticates as service client {client_id}. '
+                        'A service client asks for the scope its command names, and this command names none. '
+                        f"Run it with a person's `{self.login_command()}`, with ${self.client_secret_variable} unset."
+                    )
+                return ServiceTokenSource(self.provider(resolved, service_scopes), self.client_secret(), self.service_repair())
+            case _ as unmatched:
+                assert_never(unmatched)

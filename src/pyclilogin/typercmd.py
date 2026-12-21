@@ -42,6 +42,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from typing import Annotated
+from typing import assert_never
 
 import typer
 
@@ -240,6 +241,10 @@ def add_auth_commands(
                     refuse_as_service('log out')
                 case Credential.COMMAND:
                     raise LoginError(f'{loaded.path} sets token_command, so {cli} is handed its tokens and stores none to remove')
+                case Credential.PERSON:
+                    pass
+                case _ as unmatched:
+                    assert_never(unmatched)
             client = loaded.client_id.value or product.default_client_id()
             try:
                 product.store().delete(client)
@@ -284,8 +289,10 @@ def add_auth_commands(
                     service_status(product, as_json, resolved)
                 case Credential.COMMAND if unconfigured is None:
                     handed_status(product, as_json, resolved)
-                case _:
+                case Credential.COMMAND | Credential.PERSON:
                     person_status(product, as_json, resolved, unconfigured)
+                case _ as unmatched:
+                    assert_never(unmatched)
 
     app.add_typer(auth, name=name, rich_help_panel=rich_help_panel)
     return auth
