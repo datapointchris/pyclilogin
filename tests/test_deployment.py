@@ -198,8 +198,9 @@ class TestSave:
 def test_write_deployment_aligns_each_value_and_says_where_it_came_from(metadata):
     metadata.documents[METADATA] = {'resource': API, 'authorization_servers': [ISSUER]}
     out = io.StringIO()
-    write_deployment(out, for_login(API, 'acme-cli-desk'))
+    write_deployment(out, for_login(API, 'acme-cli-desk'), [('token', 'valid')])
     lines = out.getvalue().splitlines()
-    assert [line.split()[0] for line in lines] == ['api', 'issuer', 'client_id', 'config']
+    assert [line.split()[0] for line in lines] == ['api', 'issuer', 'client_id', 'config', 'token']
     assert lines[1].split(maxsplit=2)[1:] == [ISSUER, f'(discovered at {METADATA})']
-    assert len({line.index(value) for line, value in zip(lines, (API, ISSUER, 'acme-cli-desk'), strict=False)}) == 1
+    values = (API, ISSUER, 'acme-cli-desk', None, 'valid')
+    assert len({line.index(value) for line, value in zip(lines, values, strict=True) if value}) == 1

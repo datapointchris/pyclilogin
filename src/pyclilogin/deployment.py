@@ -67,10 +67,6 @@ TOKEN_COMMAND = 'token_command'
 # RFC 9728 § 3.1 inserts this between the resource's host and its path.
 METADATA_PATH = '/.well-known/oauth-protected-resource'
 
-# The first column of every row `write_deployment` prints, and of any row a
-# status command adds beneath them.
-LABEL_WIDTH = max(len(key) for key in (*KEYS, TOKEN_COMMAND)) + 2
-
 
 class Source(enum.StrEnum):
     """The layer that set a value."""
@@ -272,20 +268,23 @@ def deployment_for_login(product, api='', client_id='', *, user_agent=USER_AGENT
     return resolved
 
 
-def write_deployment(out, deployment):
-    """Each value, the layer that set it, and the config file's path, one row each."""
-    rows = [(key, setting.value or '-', setting.describe_source()) for key, setting in deployment.settings()]
+def write_deployment(out, deployment, rows=()):
+    """Each value, the layer that set it, and the config file's path, one row each.
+
+    `rows` are `(label, text)` pairs a caller prints beneath them, such as a
+    status command's token row. The first column is as wide as the longest
+    label printed, so every row's text starts in one column.
+    """
+    settings = [(key, setting.value or '-', setting.describe_source()) for key, setting in deployment.settings()]
     if deployment.hands_tokens():
-        rows.append((TOKEN_COMMAND, ' '.join(deployment.token_command), '(config file)'))
-    rows.append(('config', str(deployment.path), ''))
-    width = max(len(value) for _, value, _ in rows) + 2
-    for key, value, source in rows:
-        print(f'{label(key)}{value:<{width}}{source}'.rstrip(), file=out)
-
-
-def label(name):
-    """A row's indented first column, the width `write_deployment` aligns its values to."""
-    return f'  {name:<{LABEL_WIDTH}}'
+        settings.append((TOKEN_COMMAND, ' '.join(deployment.token_command), '(config file)'))
+    settings.append(('config', str(deployment.path), ''))
+    label_width = max(len(name) for name, *_ in (*settings, *rows)) + 2
+    value_width = max(len(value) for _, value, _ in settings) + 2
+    for key, value, source in settings:
+        print(f'  {key:<{label_width}}{value:<{value_width}}{source}'.rstrip(), file=out)
+    for name, text in rows:
+        print(f'  {name:<{label_width}}{text}', file=out)
 
 
 def from_file(file, key, path):

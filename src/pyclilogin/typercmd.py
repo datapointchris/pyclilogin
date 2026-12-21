@@ -337,13 +337,14 @@ def print_status(product, report, resolved, unconfigured):
         print(f'Not logged in as {report["client_id"]}. Run `{product.login_command()}` to authenticate.', file=out)
     else:
         print('Logged in', file=out)
-    deployment.write_deployment(out, resolved)
+    rows = []
     if report['expires_at'] and report['expired']:
-        print(f'{deployment.label("token")}expired at {report["expires_at"]}, and is refreshed on the next command', file=out)
+        rows.append(('token', f'expired at {report["expires_at"]}, and is refreshed on the next command'))
     elif report['expires_at']:
-        print(f'{deployment.label("token")}valid until {report["expires_at"]}', file=out)
+        rows.append(('token', f'valid until {report["expires_at"]}'))
     if report['backend'] == Backend.FILE:
-        print(f'{deployment.label("stored")}in a file, since this host has no OS keyring', file=out)
+        rows.append(('stored', 'in a file, since this host has no OS keyring'))
+    deployment.write_deployment(out, resolved, rows)
 
 
 def service_status(product, as_json, resolved):
@@ -369,9 +370,8 @@ def service_status(product, as_json, resolved):
         emit(report)
     else:
         print('Service client (client credentials)' if report['accepted'] else report['answer'])
-        deployment.write_deployment(sys.stdout, resolved)
-        if report['accepted']:
-            print(f'{deployment.label("secret")}{report["secret_from"]}, which the provider accepts')
+        rows = [('secret', f'{report["secret_from"]}, which the provider accepts')] if report['accepted'] else []
+        deployment.write_deployment(sys.stdout, resolved, rows)
     if not report['accepted']:
         raise typer.Exit(EXIT_FAILED)
 
@@ -398,8 +398,7 @@ def handed_status(product, as_json, resolved):
         emit(report)
     else:
         print('Handed a token by token_command' if report['handed'] else report['answer'])
-        deployment.write_deployment(sys.stdout, resolved)
-        if report['expires_at']:
-            print(f'{deployment.label("token")}valid until {report["expires_at"]}')
+        rows = [('token', f'valid until {report["expires_at"]}')] if report['expires_at'] else []
+        deployment.write_deployment(sys.stdout, resolved, rows)
     if not report['handed']:
         raise typer.Exit(EXIT_FAILED)
