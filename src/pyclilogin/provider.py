@@ -253,15 +253,28 @@ class Provider:
 
 
 def token_from_response(body, url, now=None):
-    """The token in `url`'s answer, or `ProviderUnreachable` where it carries none."""
+    """The token in an RFC 6749 § 5.1 answer from `url`, or `ProviderUnreachable` where it carries none.
+
+    Every reader of a token response comes through here, whether the answer
+    came from the provider or from a token command. Only a bearer token is
+    accepted, because every request carries the token as a bearer, and RFC
+    6749 § 7.1 forbids using a token whose type the client does not
+    understand. `expires_in` is counted from `now`. A value of zero or less,
+    or none at all, leaves the token with no expiry.
+    """
     now = now or dt.datetime.now(dt.UTC)
+    if not body.get('access_token'):
+        raise ProviderUnreachable(f'{url} answered without access_token')
+    token_type = body.get('token_type', 'Bearer')
+    if str(token_type).lower() != 'bearer':
+        raise ProviderUnreachable(f'{url} answered with a {token_type} token, and only a bearer token is sent')
     with reading_answer_from(url):
-        expires_in = body.get('expires_in')
+        lifetime = int(body.get('expires_in') or 0)
         return Token(
             access_token=body['access_token'],
             refresh_token=body.get('refresh_token', ''),
-            token_type=body.get('token_type', 'Bearer'),
-            expiry=now + dt.timedelta(seconds=int(expires_in)) if expires_in else None,
+            token_type=token_type,
+            expiry=now + dt.timedelta(seconds=lifetime) if lifetime > 0 else None,
             id_token=body.get('id_token', ''),
         )
 

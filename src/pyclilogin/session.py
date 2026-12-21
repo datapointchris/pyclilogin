@@ -56,11 +56,13 @@ from pathlib import Path
 
 from .errors import LoginError
 from .errors import NotLoggedIn
+from .errors import ProviderUnreachable
 from .errors import ServiceRefused
 from .errors import StoreFailed
 from .errors import TokenCommandFailed
 from .errors import TokenRefused
 from .provider import Token
+from .provider import token_from_response
 
 LOCK_WAIT_SECONDS = 10.0
 LOCK_POLL_SECONDS = 0.02
@@ -193,13 +195,12 @@ class CommandTokenSource:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError as error:
             raise self.failed(f'its output is not a token response: {error}', done.stderr) from error
-        if not isinstance(answer, dict) or not answer.get('access_token'):
-            raise self.failed('it printed no access_token', done.stderr)
-        if answer.get('token_type', 'Bearer').lower() != 'bearer':
-            raise self.failed(f'it printed a {answer["token_type"]} token, and only a bearer token is sent', done.stderr)
-        expires_in = answer.get('expires_in')
-        expiry = started + dt.timedelta(seconds=expires_in) if isinstance(expires_in, int) and expires_in > 0 else None
-        return Token(answer['access_token'], expiry=expiry)
+        if not isinstance(answer, dict):
+            raise self.failed('its output is not a JSON object', done.stderr)
+        try:
+            return token_from_response(answer, 'the command', now=started)
+        except ProviderUnreachable as error:
+            raise self.failed(str(error), done.stderr) from error
 
     def failed(self, reason, stderr):
         stderr = stderr.strip()[:MAX_COMMAND_STDERR]
