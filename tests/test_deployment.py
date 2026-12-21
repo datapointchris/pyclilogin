@@ -49,7 +49,9 @@ class TestEveryCommandReadsTheFile:
         path = write_config(f'api = "{API}"\n')
         with pytest.raises(NotConfigured) as refused:
             load()
-        assert str(refused.value) == f'not configured: {path} sets no issuer or client_id; run `acme auth login <url>`'
+        assert refused.value.deployment.missing() == ['issuer', 'client_id']
+        assert refused.value.deployment.path == path
+        assert deployment.login_command_for('acme') in str(refused.value)
         assert refused.value.deployment.api.value == API
 
     def test_an_api_flag_naming_the_files_issuer_outranks_the_file(self, write_config, metadata):

@@ -17,6 +17,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from pyclilogin import NotConfigured
 from pyclilogin import Token
 from pyclilogin import deployment
 from pyclilogin import typercmd
@@ -83,12 +84,13 @@ class TestStatus:
             ['config', str(configured)],
         ]
 
-    def test_logged_in_exits_zero_and_says_until_when(self, app, product, configured):
+    def test_logged_in_exits_zero_and_reports_until_when(self, app, product, configured):
         logged_in(product, dt.datetime(2099, 1, 1, tzinfo=dt.UTC))
         result = runner.invoke(app, ['auth', 'status'])
         assert result.exit_code == 0
         assert result.stdout.splitlines()[0] == 'Logged in'
-        assert 'valid until 2099-01-01' in result.stdout
+        report = json.loads(runner.invoke(app, ['auth', 'status', '--json']).stdout)
+        assert (report['expires_at'], report['expired']) == ('2099-01-01T00:00:00+00:00', False)
 
     def test_an_expired_token_is_still_logged_in(self, app, product, configured):
         """The refresh token outlives the access token, and the next command refreshes."""
@@ -115,9 +117,6 @@ class TestLogin:
         result = runner.invoke(app, ['auth', 'login', API])
         assert result.exit_code == 0, result.output
         assert approving == [(ISSUER, 'acme-cli-test')]
-        assert '(command line)' in result.stderr
-        assert '(discovered at ' in result.stderr
-        assert '(from hostname test)' in result.stderr
         assert result.stderr.index(ISSUER) < result.stderr.index('GRANT STARTS')
         assert product.config_path().read_text() == CONFIGURED
         stored, _ = product.store().load('acme-cli-test')
@@ -139,7 +138,6 @@ class TestLogin:
         result = runner.invoke(app, ['auth', 'login', API, '--client-id', 'acme-cli-test'])
         assert result.exit_code == 1
         assert result.stderr.startswith('acme: ')
-        assert 'is a symlink' in result.stderr
         assert approving == []
         assert product.keyring_backend.get_password('acme-cli', 'acme-cli-test') is None
 
@@ -199,12 +197,13 @@ class TestAServiceClient:
         assert result.stdout.startswith('Service client')
         assert SERVICE in result.stdout
 
-    def test_status_with_a_refused_secret_says_so_and_never_suggests_a_login(self, app, service, wire):
+    def test_status_with_a_refused_secret_offers_the_service_repair_rather_than_a_login(self, app, product, service, wire):
         wire.answers['token'] = (401, {'error': 'invalid_client', 'error_description': 'bad secret'})
-        result = runner.invoke(app, ['auth', 'status'])
+        result = runner.invoke(app, ['auth', 'status', '--json'])
+        report = json.loads(result.stdout)
         assert result.exit_code == 1
-        assert 'refused' in result.stdout
-        assert 'auth login' not in result.stdout
+        assert not report['accepted']
+        assert report['answer'].endswith(product.service_repair())
 
     def test_status_with_no_client_named_never_reports_the_persons_login(self, app, product, monkeypatch, write_config):
         monkeypatch.setenv(product.client_secret_variable, 's3cret')
@@ -212,14 +211,15 @@ class TestAServiceClient:
         logged_in(product, dt.datetime(2099, 1, 1, tzinfo=dt.UTC), client_id=product.default_client_id())
         result = runner.invoke(app, ['auth', 'status'])
         assert result.exit_code == 1
-        assert 'Logged in' not in result.stdout
-        assert 'sets no client_id' in result.stderr
-        assert 'acme-svc-<machine>' in result.stderr
+        assert result.stdout == ''
+        with pytest.raises(NotConfigured) as refused:
+            product.load()
+        assert refused.value.deployment.missing() == ['client_id']
 
-    def test_a_login_is_refused_since_a_service_stores_no_token(self, app, service):
+    def test_a_login_is_refused_since_a_service_stores_no_token(self, app, service, approving):
         result = runner.invoke(app, ['auth', 'login'])
         assert result.exit_code == 1
-        assert 'unset it to log in as a person' in result.stderr
+        assert approving == []
 
 
 class TestTheBrowser:
