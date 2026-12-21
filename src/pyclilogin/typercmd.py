@@ -35,7 +35,6 @@ module's globals, where the CLI's name is not.
 """
 
 import contextlib
-import datetime as dt
 import json
 import os
 import shutil
@@ -318,7 +317,7 @@ def person_status(product, as_json, resolved, unconfigured):
             report['backend'] = str(backend)
             if stored.expiry is not None:
                 report['expires_at'] = stored.expiry.isoformat()
-                report['expired'] = stored.expiry <= dt.datetime.now(dt.UTC)
+                report['expired'] = not stored.valid()
 
     if as_json:
         emit(report)
