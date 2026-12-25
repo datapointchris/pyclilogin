@@ -14,6 +14,11 @@ Only macOS can tell the two apart, because every Mac has a login keychain. A
 Secret Service error says nothing about whether the bus exists, so it stays
 unattributed and keeps the fallback.
 
+Some Secret Service failures reach the store as jeepney's `DBusErrorResponse`
+rather than a `KeyringError`. One case is a D-Bus activation entry that names a
+systemd unit the host lacks. secretstorage maps only some D-Bus errors to its own
+exceptions, and keyring wraps only those. So the store catches both.
+
 ## How a locked keychain is recognized
 
 The `keyring` library reaches the keychain through the Security framework. A
@@ -41,6 +46,13 @@ from .errors import KeyringRefused
 from .errors import NotLoggedIn
 from .errors import StoreFailed
 from .provider import Token
+
+try:
+    from jeepney.wrappers import DBusErrorResponse
+except ImportError:
+    KEYRING_FAILURES: tuple[type[Exception], ...] = (keyring.errors.KeyringError,)
+else:
+    KEYRING_FAILURES = (keyring.errors.KeyringError, DBusErrorResponse)
 
 TOKEN_FILE = 'token.json'
 ERR_SEC_INTERACTION_NOT_ALLOWED = -25308
@@ -195,7 +207,7 @@ class TokenStore:
         try:
             self.backend.set_password(self.service, client_id, json.dumps(token.to_json()))
             return Backend.KEYRING
-        except keyring.errors.KeyringError as error:
+        except KEYRING_FAILURES as error:
             diagnosis = diagnose(self.platform, error)
         if diagnosis.cause.keyring_present:
             raise KeyringRefused(diagnosis.reason)
@@ -214,7 +226,7 @@ class TokenStore:
         keyring_error = None
         try:
             raw = self.backend.get_password(self.service, client_id)
-        except keyring.errors.KeyringError as error:
+        except KEYRING_FAILURES as error:
             raw, keyring_error = None, error
         if raw:
             where = f'the keyring entry {self.service} under {client_id}'
@@ -237,7 +249,7 @@ class TokenStore:
         try:
             self.backend.delete_password(self.service, client_id)
             from_keyring = True
-        except keyring.errors.KeyringError:
+        except KEYRING_FAILURES:
             from_keyring = False
         from_file = self.file.delete(client_id)
         if not (from_keyring or from_file):
