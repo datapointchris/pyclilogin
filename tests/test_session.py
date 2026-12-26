@@ -41,6 +41,7 @@ from pyclilogin.store import store_sharing
 
 PROCESSES = 8
 CLIENT = 'acme-cli-test'
+LOGIN_COMMAND = 'acme auth login'
 EXPIRED = dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
 
 
@@ -204,7 +205,7 @@ def grant():
 
 def file_only_store(state_dir):
     """A store a refresh process rebuilds from the file alone, so no test touches the machine's keychain."""
-    return TokenStore('acme-cli', state_dir, backend=AbsentKeyring(), platform='linux')
+    return TokenStore('acme-cli', state_dir, backend=AbsentKeyring(), platform='linux', login_command=LOGIN_COMMAND)
 
 
 def eventually(condition, seconds=15):
@@ -262,6 +263,7 @@ def test_a_refused_refresh_token_is_sent_once(tmp_path, grant, in_refresh_proces
         with pytest.raises(TokenRefused) as refused:
             source.token()
         assert refused.value.error == 'invalid_grant'
+        assert refused.value.login_command == LOGIN_COMMAND
         assert isinstance(refused.value, RefusedEarlier) == (attempt > 0)
     assert grant.requests == 1
 

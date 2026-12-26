@@ -136,9 +136,9 @@ def describe(error):
     """`error` as the answer's failure, carrying every field its rebuild needs."""
     failure = {'kind': type(error).__name__, 'message': str(error)}
     if isinstance(error, TokenRefused):
-        failure.update(error=error.error, description=error.description, status=error.status)
+        failure.update(error=error.error, description=error.description, status=error.status, login_command=error.login_command)
     if isinstance(error, RefusedEarlier):
-        failure.update(refused_at=error.refused_at.isoformat(), login_command=error.login_command)
+        failure.update(refused_at=error.refused_at.isoformat())
     return failure
 
 
@@ -149,7 +149,12 @@ def rebuild(failure, token):
         refused_at = dt.datetime.fromisoformat(failure['refused_at'])
         return RefusedEarlier(failure['error'], failure.get('description', ''), refused_at, failure.get('login_command', ''))
     if kind == 'TokenRefused':
-        return TokenRefused(failure['error'], failure.get('description', ''), status=failure.get('status', 0))
+        return TokenRefused(
+            failure['error'],
+            failure.get('description', ''),
+            status=failure.get('status', 0),
+            login_command=failure.get('login_command', ''),
+        )
     if kind == 'StoreFailed':
         return StoreFailed(message, token=token)
     if kind == 'ProviderUnreachable':

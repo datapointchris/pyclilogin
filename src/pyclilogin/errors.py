@@ -41,13 +41,19 @@ class TokenRefused(LoginError):
     """The identity provider refused the exchange. Only an interactive login fixes it.
 
     `status` is the refusal's HTTP status, or 0 where no request was sent.
+    `login_command` is the login the message names as the fix. It is empty where
+    a login is not the fix, as when the refusal came during a login.
     """
 
-    def __init__(self, error, description='', status=0):
+    def __init__(self, error, description='', status=0, login_command=''):
         self.error = error
         self.description = description
         self.status = status
-        super().__init__(f'the identity provider refused: {error}{f" ({description})" if description else ""}')
+        self.login_command = login_command
+        message = f'the identity provider refused: {error}{f" ({description})" if description else ""}'
+        if login_command:
+            message += f'. Run `{login_command}`.'
+        super().__init__(message)
 
 
 class RefusedEarlier(TokenRefused):

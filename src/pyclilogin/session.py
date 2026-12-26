@@ -158,7 +158,8 @@ def refresh_stored_token(provider, store, client_id, state_dir, held=None):
             refreshed = provider.refresh(current)
         except TokenRefused as error:
             refusals.record(current, error)
-            raise
+            # Only a login replaces a refused refresh token, so the refusal names it.
+            raise TokenRefused(error.error, error.description, status=error.status, login_command=store.login_command) from error
         try:
             store.save(client_id, refreshed)
         except LoginError as error:
