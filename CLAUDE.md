@@ -21,9 +21,11 @@ behavior changed here is checked against goclilogin first.
 | `errors.py` | `LoginError` and every typed failure under it |
 | `deployment.py` | The config file: `load_deployment`, `deployment_for_login` with RFC 9728 discovery, `Deployment.save`, `write_deployment` |
 | `provider.py` | Discovery, the device grant, refresh and client credentials over `httpx2`, and `Token` |
-| `store.py` | `TokenStore` over the keyring and the mode-600 file, and the keyring diagnosis |
+| `store.py` | `TokenStore` over the keyring and the mode-600 file, the keyring diagnosis, `AbsentKeyring`, and which stores a refresh process can rebuild |
+| `refresh_process.py` | The refresh run in a process of its own: the caller's side, and the detach and refresh roles that `python -P -m` starts |
+| `refusal_record.py` | The record of a refresh token refused with `invalid_grant`, beside the refresh lock |
 | `atomic_write.py` | `replace`: the one atomic write, through a staging file and a rename, that the token file and the config file both use |
-| `session.py` | The refresh lock, `TokenSource`, `ServiceTokenSource`, `CommandTokenSource` |
+| `session.py` | The refresh lock, `refresh_stored_token`, `TokenSource`, `ServiceTokenSource`, `CommandTokenSource` |
 | `product.py` | `Product`: one CLI's name, keyring service and secret variable, building the rest |
 | `typercmd.py` | The typer `auth` commands. The only module importing typer |
 | `testing.py` | `MemoryKeyring`, for a consumer's tests |
@@ -37,6 +39,23 @@ behavior changed here is checked against goclilogin first.
   eight processes against a provider that revokes on replay.
 - **Every lock failure degrades to an unlocked refresh, never to an error.** The
   race costs one login. Blocking on a wedged holder costs the CLI.
+  `LOCK_WAIT_SECONDS` outlasts a healthy holder's two requests and keyring
+  write, so only a wedged holder trips it.
+- **The refresh process finishes every refresh, whatever happens to its
+  caller.** It starts in a new session from a detach process and ignores
+  termination signals. Both cases of
+  `test_a_caller_killed_mid_refresh_leaves_the_rotated_token_stored` must keep
+  passing. Its in-caller control proves the test still kills a caller
+  mid-refresh.
+- **The refresh process writes `ready` before it sends anything.** Without
+  `ready`, the caller may refresh in its own process. After `ready`, it never
+  does, because a request may have left.
+- **The refresh stays in the caller where only the caller holds the store or
+  the provider.** `can_rebuild` decides it. When the process keyring is a
+  `MemoryKeyring`, `can_rebuild` answers no. So a consumer's test never reaches
+  the real keychain.
+- **Only `invalid_grant` is recorded as a refusal.** The record's file name and
+  fields stay goclilogin's, so each library reads the other's record.
 - **The keyring downgrade stays visible, and a keyring that refuses is not one
   that is absent.** `save` returns the backend it used, and refuses where
   `diagnose` attributes the failure to a keyring that exists. A plaintext copy

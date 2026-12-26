@@ -322,5 +322,7 @@ def refusal(response):
             body = None
         if not isinstance(body, dict):
             body = {}
-        return TokenRefused(body.get('error') or f'HTTP {response.status_code}', body.get('error_description', ''))
+        return TokenRefused(
+            body.get('error') or f'HTTP {response.status_code}', body.get('error_description', ''), status=response.status_code
+        )
     return ProviderUnreachable(f'the identity provider answered HTTP {response.status_code}')

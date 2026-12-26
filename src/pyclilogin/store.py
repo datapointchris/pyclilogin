@@ -87,6 +87,50 @@ class KeyringBackend(Protocol):
     def delete_password(self, service_name: str, username: str) -> None: ...
 
 
+class AbsentKeyring:
+    """A host with no keyring: every call fails before reaching anything, so the store keeps its tokens in the file.
+
+    A refresh process can rebuild a store on this backend, which no in-memory
+    keyring allows. So a test of a refresh across processes stores its tokens
+    here, and never in the machine's real keychain.
+    """
+
+    def set_password(self, service_name, username, password):
+        raise keyring.errors.NoKeyringError('no keyring backend: the store keeps its tokens in the file')
+
+    def get_password(self, service_name, username):
+        return None
+
+    def delete_password(self, service_name, username):
+        raise keyring.errors.PasswordDeleteError('no keyring backend holds a password')
+
+
+class StoreSharing(enum.StrEnum):
+    """How another process reaches the same tokens as a `TokenStore`."""
+
+    KEYRING = 'keyring'
+    FILE = 'file'
+
+
+def store_sharing(store):
+    """How a refresh process rebuilds `store`, or None where only this process holds its tokens.
+
+    A store over the `keyring` module is rebuilt over that module. It is not
+    rebuilt where the process keyring is a `MemoryKeyring`, which lives only in
+    this process. A store over `AbsentKeyring` is rebuilt over the file alone.
+    Any other backend is an object only this process holds.
+    """
+    if type(store) is not TokenStore:
+        return None
+    if store.backend is keyring:
+        from .testing import MemoryKeyring
+
+        return None if isinstance(keyring.get_keyring(), MemoryKeyring) else StoreSharing.KEYRING
+    if isinstance(store.backend, AbsentKeyring):
+        return StoreSharing.FILE
+    return None
+
+
 def error_chain(error):
     """The error and every error it was raised from."""
     seen = set()
@@ -194,6 +238,7 @@ class TokenStore:
     def __init__(self, service, state_dir, backend: KeyringBackend = keyring, platform=sys.platform, login_command=''):
         self.service = service
         self.backend = backend
+        self.state_dir = state_dir
         self.file = FileStore(state_dir)
         self.platform = platform
         self.login_command = login_command

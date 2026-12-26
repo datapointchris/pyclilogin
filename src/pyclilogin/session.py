@@ -27,6 +27,31 @@ No state directory, an unwritable one, or a holder still busy after
 above, which costs one login. Blocking on a wedged peer would instead hang every
 command until the peer exits.
 
+A healthy holder may spend discovery and the refresh, each up to
+`TIMEOUT_SECONDS`, and then a keyring write. A Secret Service call waits up to 25
+seconds on D-Bus's default timeout. `LOCK_WAIT_SECONDS` outlasts all three, so a
+waiter never refreshes beside a holder that is only slow.
+
+## A refresh runs in a process of its own
+
+The provider rotates the refresh token once it receives the request, whether or
+not the answer reaches anyone. A caller killed after sending it loses the answer,
+so the store keeps the consumed token, and the next command replays it and loses
+the grant. The kernel releases a dead holder's lock at once, so the lock never
+covered this. On 2026-12-25 a goclilogin CLI lost its grant four times this way.
+Each time, its caller killed it 2.6 to 2.9 seconds into a refresh.
+
+So `TokenSource` hands the refresh to `refresh_process`, which finishes it in a
+new session that ignores termination signals, then stores the token. The refresh
+stays in the caller where that process could not rebuild the provider or the
+store. `refresh_process.can_rebuild` names those cases.
+
+## A refused refresh token is sent once
+
+`refusal_record` notes a refresh token the provider refused with
+`invalid_grant`. A later refresh raises `RefusedEarlier` instead of sending the
+token again.
+
 ## The provider is asked only when a refresh is due
 
 goclilogin reads the discovery document when a token source is built. Here it
@@ -54,6 +79,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import refresh_process
 from .errors import LoginError
 from .errors import NotLoggedIn
 from .errors import ProviderUnreachable
@@ -61,10 +87,13 @@ from .errors import ServiceRefused
 from .errors import StoreFailed
 from .errors import TokenCommandFailed
 from .errors import TokenRefused
+from .provider import TIMEOUT_SECONDS
 from .provider import Token
 from .provider import token_from_response
+from .refusal_record import RefusalRecord
 
-LOCK_WAIT_SECONDS = 10.0
+KEYRING_WRITE_ALLOWANCE_SECONDS = 30.0
+LOCK_WAIT_SECONDS = 2 * TIMEOUT_SECONDS + KEYRING_WRITE_ALLOWANCE_SECONDS
 LOCK_POLL_SECONDS = 0.02
 
 # The most of a failed token command's stderr its error carries.
@@ -104,6 +133,41 @@ def refresh_lock(state_dir, client_id, wait=LOCK_WAIT_SECONDS):
         os.close(descriptor)
 
 
+def refresh_stored_token(provider, store, client_id, state_dir, held=None):
+    """Refresh the stored token under the machine-wide lock, store it, and return it.
+
+    `held` is the token this process already holds. It stands in where the store
+    holds none, as when the keyring read failed. With no `held`, an empty store
+    raises `NotLoggedIn` before anything is sent.
+    """
+    with refresh_lock(state_dir, client_id):
+        # Whoever held the lock may have refreshed while this process waited.
+        # Their token is then the live one, and refreshing again would present
+        # the refresh token their rotation consumed.
+        current = held
+        try:
+            current, _ = store.load(client_id)
+        except NotLoggedIn:
+            if current is None:
+                raise
+        if current.valid():
+            return current
+        refusals = RefusalRecord(state_dir, client_id, store.login_command)
+        refusals.check(current)
+        try:
+            refreshed = provider.refresh(current)
+        except TokenRefused as error:
+            refusals.record(current, error)
+            raise
+        try:
+            store.save(client_id, refreshed)
+        except LoginError as error:
+            # The provider has consumed the stored refresh token. Carrying on
+            # would leave the next process to replay it and lose the grant.
+            raise StoreFailed(f'the token refreshed but could not be stored: {error}', token=refreshed) from error
+        return refreshed
+
+
 class TokenSource:
     """Hands out a live access token, refreshing and persisting it when it lapses."""
 
@@ -114,28 +178,24 @@ class TokenSource:
         self.state_dir = state_dir
         self.mutex = threading.Lock()
         self.current, _ = store.load(client_id)
+        self.in_refresh_process = refresh_process.can_rebuild(provider, store)
 
     def token(self):
         with self.mutex:
             if self.current.valid():
                 return self.current
-            with refresh_lock(self.state_dir, self.client_id):
-                # Whoever held the lock may have refreshed while this process
-                # waited. Their token is then the live one, and refreshing again
-                # would present the refresh token their rotation consumed.
-                with contextlib.suppress(NotLoggedIn):
-                    self.current, _ = self.store.load(self.client_id)
-                if self.current.valid():
-                    return self.current
-                refreshed = self.provider.refresh(self.current)
-                self.current = refreshed
-                try:
-                    self.store.save(self.client_id, refreshed)
-                except LoginError as error:
-                    # The provider has consumed the stored refresh token. Carrying on
-                    # would leave the next process to replay it and lose the grant.
-                    raise StoreFailed(f'the token refreshed but could not be stored: {error}') from error
-                return refreshed
+            try:
+                refreshed = None
+                if self.in_refresh_process:
+                    refreshed = refresh_process.refresh(self.provider, self.store, self.client_id, self.state_dir)
+                if refreshed is None:
+                    refreshed = refresh_stored_token(self.provider, self.store, self.client_id, self.state_dir, held=self.current)
+            except StoreFailed as error:
+                if error.token is not None:
+                    self.current = error.token
+                raise
+            self.current = refreshed
+            return refreshed
 
 
 class ServiceTokenSource:

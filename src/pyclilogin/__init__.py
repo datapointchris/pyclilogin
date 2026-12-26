@@ -12,6 +12,9 @@ The Python sibling of goclilogin, held to its contract point for point:
   demonstrably exists
 - a refresh serialized across processes with `flock`, re-reading the store once
   the lock is held, so a provider rotating refresh tokens never revokes the grant
+- a refresh finished in a process of its own, so a caller killed partway
+  through it cannot leave the store holding a consumed refresh token
+- a refused refresh token sent once, so later commands say at once to log in
 - a client-credentials source for a service, which keeps its token in memory and
   stores nothing
 - a token command, for a workload whose broker hands it short-lived tokens
@@ -43,6 +46,8 @@ from pyclilogin.errors import MetadataRefused
 from pyclilogin.errors import NotConfigured
 from pyclilogin.errors import NotLoggedIn
 from pyclilogin.errors import ProviderUnreachable
+from pyclilogin.errors import RefreshProcessFailed
+from pyclilogin.errors import RefusedEarlier
 from pyclilogin.errors import ServiceRefused
 from pyclilogin.errors import ServiceUnscoped
 from pyclilogin.errors import StoreFailed
@@ -77,6 +82,8 @@ __all__ = [
     'Product',
     'Provider',
     'ProviderUnreachable',
+    'RefreshProcessFailed',
+    'RefusedEarlier',
     'ServiceRefused',
     'ServiceTokenSource',
     'ServiceUnscoped',

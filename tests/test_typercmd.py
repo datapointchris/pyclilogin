@@ -19,8 +19,10 @@ from typer.testing import CliRunner
 
 from pyclilogin import NotConfigured
 from pyclilogin import Token
+from pyclilogin import TokenRefused
 from pyclilogin import deployment
 from pyclilogin import typercmd
+from pyclilogin.refusal_record import RefusalRecord
 from pyclilogin.typercmd import add_auth_commands
 
 runner = CliRunner()
@@ -101,6 +103,17 @@ class TestStatus:
         assert report['logged_in'] and report['expired'] and report['configured']
         assert report['backend'] == 'OS keyring'
         assert (report['api'], report['config_file']) == (API, str(configured))
+
+    def test_a_login_whose_refresh_token_was_refused_names_the_login_and_exits_one(self, app, product, configured):
+        logged_in(product, dt.datetime(2020, 1, 1, tzinfo=dt.UTC))
+        RefusalRecord(product.resolved_state_dir(), 'acme-cli-test').record(
+            Token('at', 'rt'), TokenRefused('invalid_grant', 'grant revoked', status=400)
+        )
+        result = runner.invoke(app, ['auth', 'status'])
+        assert result.exit_code == 1
+        assert result.stdout.splitlines()[0].startswith('The identity provider refused this login at ')
+        assert result.stdout.splitlines()[0].endswith('Run `acme auth login`.')
+        assert json.loads(runner.invoke(app, ['auth', 'status', '--json']).stdout)['refresh_refused_at']
 
     def test_a_machine_with_no_file_names_the_login_and_exits_one(self, app):
         result = runner.invoke(app, ['auth', 'status', '--json'])

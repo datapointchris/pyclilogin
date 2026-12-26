@@ -38,12 +38,44 @@ class ProviderUnreachable(LoginError):
 
 
 class TokenRefused(LoginError):
-    """The identity provider refused the exchange. Only an interactive login fixes it."""
+    """The identity provider refused the exchange. Only an interactive login fixes it.
 
-    def __init__(self, error, description=''):
+    `status` is the refusal's HTTP status, or 0 where no request was sent.
+    """
+
+    def __init__(self, error, description='', status=0):
         self.error = error
         self.description = description
+        self.status = status
         super().__init__(f'the identity provider refused: {error}{f" ({description})" if description else ""}')
+
+
+class RefusedEarlier(TokenRefused):
+    """The stored refresh token was not sent, because the identity provider refused it before.
+
+    `refused_at` is when that refusal came. Sending the token again earns the same
+    refusal, so only a login fixes it.
+    """
+
+    def __init__(self, error, description, refused_at, login_command=''):
+        self.error = error
+        self.description = description
+        self.status = 0
+        self.refused_at = refused_at
+        self.login_command = login_command
+        fix = f' Run `{login_command}`.' if login_command else ' Log in again.'
+        LoginError.__init__(
+            self,
+            f'the identity provider refused this refresh token at {refused_at.astimezone().isoformat(timespec="seconds")}'
+            f' with {error}, so it was not sent again.{fix}',
+        )
+
+
+class RefreshProcessFailed(LoginError):
+    """The refresh process ended without a token or a typed failure, so whether the refresh reached the provider is unknown.
+
+    Running the command again reads whatever that process stored.
+    """
 
 
 class LoginAbandoned(LoginError):
@@ -70,7 +102,14 @@ class KeyringRefused(LoginError):
 
 
 class StoreFailed(LoginError):
-    """The token file could not be read or written, or a refreshed token could not be kept."""
+    """The token file could not be read or written, or a refreshed token could not be kept.
+
+    `token` is the refreshed token that could not be kept, so this process can still use it.
+    """
+
+    def __init__(self, message, token=None):
+        self.token = token
+        super().__init__(message)
 
 
 class ServiceRefused(LoginError):

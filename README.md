@@ -130,11 +130,52 @@ One rotates, and the other replays the token that rotation consumed.
 
 `TokenSource.token` holds an exclusive `flock` in the state directory for the
 refresh, and reads the store again once it has the lock. A process that waited
-uses the winner's token instead of replaying its own. A lock that cannot be
-taken within ten seconds gives an unlocked refresh. That risks one login, where
-blocking on a wedged holder would hang every command.
+uses the winner's token instead of replaying its own. When the lock stays held
+past `LOCK_WAIT_SECONDS`, the waiter refreshes unlocked. That risks one login,
+where blocking on a wedged holder would hang every command. The wait outlasts a
+healthy holder: discovery and the refresh, each up to 15 seconds, then a
+keyring write.
 
 A command holding a live token makes no call to the provider at all.
+
+### A refresh runs in a process of its own, so a killed caller cannot strand a rotated token
+
+The provider rotates the refresh token once it receives the request, whether or
+not the answer reaches anyone. When something kills the CLI after it sent the
+refresh, the store keeps the consumed token. The next command replays it, and
+the provider revokes the grant. A shell timeout, a supervisor or an agent's tool
+limit can each kill a CLI there. The kernel releases a dead holder's lock at
+once, so the lock never covered this.
+
+On Linux and macOS, `TokenSource` starts `python -P -m pyclilogin.refresh_process`
+under the CLI's own interpreter. That process starts the refresh process in a new
+session and exits. The refresh process ignores SIGHUP, SIGINT and SIGTERM,
+refreshes under the lock, stores the token, and answers through a pipe. When the
+refresh process meets an error, the caller raises it as its own type. A CLI
+changes nothing to gain this.
+
+The refresh stays in the caller in four cases:
+
+- Windows
+- a frozen interpreter
+- a `Provider` handed an HTTP client
+- a store whose tokens live only in this process, such as one on a
+  `MemoryKeyring`
+
+It also stays there when the refresh process cannot import this package, since
+no request has left by then.
+
+### `TokenSource` sends a refused refresh token once
+
+When the provider refuses a refresh with `invalid_grant`, `TokenSource` records
+the refusal beside the lock under the refresh token's SHA-256. It sends no later
+refresh of that token, and raises `RefusedEarlier`, a `TokenRefused`, instead.
+`auth status` reports the refused login and exits 1. Each login stores a new
+token with another digest. So a login clears the record without touching it.
+One revoked grant drew 791 refused requests in 20 minutes before a person logged
+in, measured in the provider's access log on 2026-12-25. Other codes are not
+recorded, because `invalid_client` may clear while a client's registration is
+fixed.
 
 ## The token goes to the keychain, and the downgrade is visible
 

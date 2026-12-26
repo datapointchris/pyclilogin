@@ -9,17 +9,25 @@ processes see one server.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fcntl
+import http.server
 import json
 import multiprocessing
+import subprocess
+import sys
+import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
 from conftest import NoKeyring
 
 from pyclilogin import ConfigRefused
+from pyclilogin import Provider
+from pyclilogin import RefusedEarlier
 from pyclilogin import ServiceRefused
 from pyclilogin import ServiceTokenSource
 from pyclilogin import Token
@@ -27,6 +35,7 @@ from pyclilogin import TokenRefused
 from pyclilogin import TokenSource
 from pyclilogin import TokenStore
 from pyclilogin import session
+from pyclilogin.store import AbsentKeyring
 
 PROCESSES = 8
 CLIENT = 'acme-cli-test'
@@ -109,6 +118,148 @@ def test_the_lock_degrades_to_unlocked_when_the_holder_is_wedged(tmp_path):
         assert first
         with session.refresh_lock(tmp_path, CLIENT, wait=0.1) as second:
             assert not second
+
+
+class GrantServer:
+    """The rotating grant behind HTTP, so a refresh process reaches it too. `hold` parks each refresh until `release`."""
+
+    def __init__(self):
+        self.current = 'rt-0'
+        self.rotations = 0
+        self.revoked = False
+        self.requests = 0
+        self.hold = False
+        self.arrived = threading.Event()
+        self.release = threading.Event()
+        self.mutex = threading.Lock()
+        grant = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.answer(
+                    200,
+                    {
+                        'issuer': grant.issuer,
+                        'token_endpoint': f'{grant.issuer}/token',
+                        'device_authorization_endpoint': f'{grant.issuer}/device',
+                    },
+                )
+
+            def do_POST(self):
+                form = urllib.parse.parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
+                with grant.mutex:
+                    grant.requests += 1
+                if grant.hold:
+                    grant.arrived.set()
+                    grant.release.wait(30)
+                self.answer(*grant.refresh(form['refresh_token'][0]))
+
+            def answer(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.issuer = f'http://127.0.0.1:{self.httpd.server_port}'
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def refresh(self, refresh_token):
+        with self.mutex:
+            if self.revoked or refresh_token != self.current:
+                self.revoked = True
+                return 400, {'error': 'invalid_grant', 'error_description': 'refresh token replayed; grant revoked'}
+            self.rotations += 1
+            self.current = f'rt-{self.rotations}'
+            return 200, {'access_token': f'at-{self.rotations}', 'refresh_token': self.current, 'token_type': 'Bearer', 'expires_in': 3600}
+
+    def source(self, state_dir):
+        return TokenSource(Provider(issuer=self.issuer, client_id=CLIENT), file_only_store(state_dir), CLIENT, state_dir)
+
+
+@pytest.fixture
+def grant():
+    server = GrantServer()
+    yield server
+    server.release.set()
+    server.httpd.shutdown()
+
+
+def file_only_store(state_dir):
+    """A store a refresh process rebuilds from the file alone, so no test touches the machine's keychain."""
+    return TokenStore('acme-cli', state_dir, backend=AbsentKeyring(), platform='linux')
+
+
+def eventually(condition, seconds=15):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, 'the condition never held'
+        time.sleep(0.05)
+
+
+CALLER = """
+import json, sys
+from pyclilogin import Provider, TokenSource
+from pyclilogin.store import AbsentKeyring, TokenStore
+args = json.loads(sys.argv[1])
+store = TokenStore('acme-cli', args['state_dir'], backend=AbsentKeyring(), platform='linux')
+source = TokenSource(Provider(issuer=args['issuer'], client_id=args['client_id']), store, args['client_id'], args['state_dir'])
+source.in_refresh_process = args['in_refresh_process']
+source.token()
+"""
+
+
+@pytest.mark.parametrize(('in_refresh_process', 'grant_survives'), [(True, True), (False, False)], ids=['own process', 'in the caller'])
+def test_a_caller_killed_mid_refresh_leaves_the_rotated_token_stored(tmp_path, grant, in_refresh_process, grant_survives):
+    state_dir = tmp_path / 'state'
+    file_only_store(state_dir).save(CLIENT, Token('at-0', 'rt-0', expiry=EXPIRED))
+    grant.hold = True
+    args = {'issuer': grant.issuer, 'client_id': CLIENT, 'state_dir': str(state_dir), 'in_refresh_process': in_refresh_process}
+    caller = subprocess.Popen([sys.executable, '-c', CALLER, json.dumps(args)])
+    assert grant.arrived.wait(30)
+    caller.kill()
+    caller.wait()
+    grant.hold = False
+    grant.release.set()
+    eventually(lambda: grant.rotations == 1)
+
+    if grant_survives:
+        eventually(lambda: file_only_store(state_dir).load(CLIENT)[0].refresh_token == 'rt-1')
+        assert grant.source(state_dir).token().access_token == 'at-1'
+        assert not grant.revoked
+    else:
+        assert file_only_store(state_dir).load(CLIENT)[0].refresh_token == 'rt-0'
+        with pytest.raises(TokenRefused):
+            grant.source(state_dir).token()
+        assert grant.revoked
+
+
+@pytest.mark.parametrize('in_refresh_process', [True, False], ids=['own process', 'in the caller'])
+def test_a_refused_refresh_token_is_sent_once(tmp_path, grant, in_refresh_process):
+    state_dir = tmp_path / 'state'
+    file_only_store(state_dir).save(CLIENT, Token('at-0', 'rt-revoked', expiry=EXPIRED))
+    for attempt in range(3):
+        source = grant.source(state_dir)
+        assert source.in_refresh_process
+        source.in_refresh_process = in_refresh_process
+        with pytest.raises(TokenRefused) as refused:
+            source.token()
+        assert refused.value.error == 'invalid_grant'
+        assert isinstance(refused.value, RefusedEarlier) == (attempt > 0)
+    assert grant.requests == 1
+
+    grant.revoked, grant.current = False, 'rt-login'
+    file_only_store(state_dir).save(CLIENT, Token('at-login', 'rt-login', expiry=EXPIRED))
+    source = grant.source(state_dir)
+    source.in_refresh_process = in_refresh_process
+    assert source.token().access_token == 'at-1'
+    assert grant.requests == 2
 
 
 class ScriptedProvider:

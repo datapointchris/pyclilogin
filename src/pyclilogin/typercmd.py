@@ -51,10 +51,12 @@ from .errors import LoginError
 from .errors import NotConfigured
 from .errors import NotLoggedIn
 from .errors import ProviderUnreachable
+from .errors import RefusedEarlier
 from .errors import ServiceRefused
 from .product import Credential
 from .product import Product
 from .provider import DevicePrompt
+from .refusal_record import RefusalRecord
 from .session import ServiceTokenSource
 from .store import Backend
 
@@ -275,7 +277,8 @@ def add_auth_commands(
         """Show where the CLI is pointed and whether it is logged in.
 
         Prints the api, issuer and client_id, where each came from, and the config
-        file's path. Exits 1 when the file lacks a value or no token is stored.
+        file's path. Exits 1 when the file lacks a value, when no token is
+        stored, or when the provider refused the stored login's refresh token.
         """
         with reported(product):
             try:
@@ -312,6 +315,7 @@ def person_status(product, as_json, resolved, unconfigured):
         'expires_at': None,
         'expired': False,
         'backend': None,
+        'refresh_refused_at': None,
     }
     if report['client_id']:
         try:
@@ -325,12 +329,16 @@ def person_status(product, as_json, resolved, unconfigured):
             if stored.expiry is not None:
                 report['expires_at'] = stored.expiry.isoformat()
                 report['expired'] = not stored.valid()
+            try:
+                RefusalRecord(product.resolved_state_dir(), report['client_id']).check(stored)
+            except RefusedEarlier as refused:
+                report['refresh_refused_at'] = refused.refused_at.isoformat()
 
     if as_json:
         emit(report)
     else:
         print_status(product, report, resolved, unconfigured)
-    if not (report['configured'] and report['logged_in']):
+    if not (report['configured'] and report['logged_in']) or report['refresh_refused_at']:
         raise typer.Exit(EXIT_FAILED)
 
 
@@ -341,6 +349,8 @@ def print_status(product, report, resolved, unconfigured):
         print(unconfigured, file=out)
     elif not report['logged_in']:
         print(f'Not logged in as {report["client_id"]}. Run `{product.login_command()}` to authenticate.', file=out)
+    elif report['refresh_refused_at']:
+        print(f'The identity provider refused this login at {report["refresh_refused_at"]}. Run `{product.login_command()}`.', file=out)
     else:
         print('Logged in', file=out)
     rows = []
