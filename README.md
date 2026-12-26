@@ -224,8 +224,8 @@ The command prints an RFC 6749 § 5.1 token response. Every request carries its
 ## Linux and macOS
 
 The refresh lock is `fcntl.flock`, so the package runs on Linux and macOS.
-Releases are cut only from a commit whose suite passes on both, on Python 3.11
-and 3.13.
+Releases are cut only from a commit whose suite passes on Linux, on Python 3.11
+and 3.13. No CI job runs on macOS.
 
 ## What it deliberately does not do
 
