@@ -154,13 +154,19 @@ refreshes under the lock, stores the token, and answers through a pipe. When the
 refresh process meets an error, the caller raises it as its own type. A CLI
 changes nothing to gain this.
 
-The refresh stays in the caller in four cases:
+The refresh stays in the caller in five cases:
 
 - Windows
 - a frozen interpreter
 - a `Provider` handed an HTTP client
 - a store whose tokens live only in this process, such as one on a
   `MemoryKeyring`
+- a keyring store under pytest, or with the `keyring` module's functions
+  patched
+
+A test's stand-in keyring lives in its own process. A refresh process would read
+the machine's real keychain instead, and could refresh a real login against the
+test's provider.
 
 It also stays there when the refresh process cannot import this package, since
 no request has left by then.

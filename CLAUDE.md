@@ -51,9 +51,11 @@ behavior changed here is checked against goclilogin first.
   `ready`, the caller may refresh in its own process. After `ready`, it never
   does, because a request may have left.
 - **The refresh stays in the caller where only the caller holds the store or
-  the provider.** `can_rebuild` decides it. When the process keyring is a
-  `MemoryKeyring`, `can_rebuild` answers no. So a consumer's test never reaches
-  the real keychain.
+  the provider.** `can_rebuild` decides it. For a keyring store,
+  `keyring_is_shared` answers no under pytest, with the `keyring` module's
+  functions patched, or with a `MemoryKeyring` as the process keyring. So a
+  consumer's test never reaches the real keychain.
+  `test_a_keyring_stand_in_keeps_the_refresh_in_the_caller` pins the first two.
 - **Only `invalid_grant` is recorded as a refusal.** The record's file name and
   fields stay goclilogin's, so each library reads the other's record.
 - **The keyring downgrade stays visible, and a keyring that refuses is not one

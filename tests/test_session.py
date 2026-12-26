@@ -22,6 +22,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import keyring
 import pytest
 from conftest import NoKeyring
 
@@ -36,6 +37,7 @@ from pyclilogin import TokenSource
 from pyclilogin import TokenStore
 from pyclilogin import session
 from pyclilogin.store import AbsentKeyring
+from pyclilogin.store import store_sharing
 
 PROCESSES = 8
 CLIENT = 'acme-cli-test'
@@ -101,6 +103,15 @@ def test_with_the_lock_one_process_refreshes_and_the_rest_use_its_token(tmp_path
 
     assert results == ['ok'] * PROCESSES
     assert json.loads(provider_state.read_text()) == {'current': 'rt-1', 'rotations': 1, 'revoked': False}
+
+
+def test_a_keyring_stand_in_keeps_the_refresh_in_the_caller(tmp_path, monkeypatch):
+    """Only the test's process sees a stand-in keyring, so a refresh process would read the real keychain."""
+    store = TokenStore('acme-cli', tmp_path, backend=keyring, platform='linux')
+    assert store_sharing(store) is None
+    monkeypatch.delenv('PYTEST_CURRENT_TEST')
+    monkeypatch.setattr(keyring, 'get_password', lambda service, username: None)
+    assert store_sharing(store) is None
 
 
 def test_a_live_token_asks_the_provider_nothing(tmp_path):

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import enum
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,20 +116,35 @@ class StoreSharing(enum.StrEnum):
 def store_sharing(store):
     """How a refresh process rebuilds `store`, or None where only this process holds its tokens.
 
-    A store over the `keyring` module is rebuilt over that module. It is not
-    rebuilt where the process keyring is a `MemoryKeyring`, which lives only in
-    this process. A store over `AbsentKeyring` is rebuilt over the file alone.
-    Any other backend is an object only this process holds.
+    A store over `AbsentKeyring` is rebuilt over the file alone. A store over the
+    `keyring` module is rebuilt over that module where `keyring_is_shared` says
+    so. Any other backend is an object only this process holds.
     """
     if type(store) is not TokenStore:
         return None
-    if store.backend is keyring:
-        from .testing import MemoryKeyring
-
-        return None if isinstance(keyring.get_keyring(), MemoryKeyring) else StoreSharing.KEYRING
     if isinstance(store.backend, AbsentKeyring):
         return StoreSharing.FILE
+    if store.backend is keyring and keyring_is_shared():
+        return StoreSharing.KEYRING
     return None
+
+
+def keyring_is_shared():
+    """True where another process reaches the same keyring as this one.
+
+    A test may stand in for the keyring three ways: set a `MemoryKeyring`, patch
+    the `keyring` module's functions, or set a fake process keyring. Only the
+    test's process sees the stand-in. A refresh process would read the machine's
+    real keychain instead, and could refresh a real login against the test's
+    provider. So under pytest, or with a stand-in in place, the answer is no.
+    """
+    if 'PYTEST_CURRENT_TEST' in os.environ:
+        return False
+    if keyring.get_password is not keyring.core.get_password or keyring.set_password is not keyring.core.set_password:
+        return False
+    from .testing import MemoryKeyring
+
+    return not isinstance(keyring.get_keyring(), MemoryKeyring)
 
 
 def error_chain(error):
