@@ -135,14 +135,15 @@ class Product:
 
         A person fills the file with `<name> auth login <url>`. A service client
         cannot log in, so its refusal names the keys to write instead, with
-        `client_id` as the client its secret belongs to.
+        `client_id` as the client its secret belongs to. A file setting
+        token_command needs only api, so its refusal names that key alone.
         """
         try:
             return deployment.load_deployment(
                 self.name, api, user_agent=self.user_agent, product_keys=self.product_keys, login_command=self.login_command()
             )
         except NotConfigured as unconfigured:
-            if not self.is_service():
+            if not self.is_service() or unconfigured.deployment.hands_tokens():
                 raise
             resolved = unconfigured.deployment
             example = f' `{self.config_example_command}` prints the file.' if self.config_example_command else ''

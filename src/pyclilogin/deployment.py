@@ -195,15 +195,28 @@ def load_deployment(product, api='', *, login_command, user_agent=USER_AGENT, pr
         settings['api'] = Setting(api, Source.COMMAND_LINE)
     deployment = Deployment(path=path, **settings, token_command=tuple(file.get(TOKEN_COMMAND, ())))
     missing = deployment.missing()
+    if missing and deployment.hands_tokens():
+        # Login refuses a file that sets token_command, so the reader writes api.
+        raise NotConfigured(
+            f'not configured: {path} sets token_command but no api; '
+            f'add api = "<URL of the API that token_command\'s tokens are for>" to {path}',
+            deployment,
+        )
     if missing:
         raise NotConfigured(f'not configured: {path} sets no {" or ".join(missing)}; run `{login_command} <url>`', deployment)
 
     from_command_line = deployment.api.source == Source.COMMAND_LINE
     resource = normalize_api(deployment.api.value, None if from_command_line else path)
     deployment = dc.replace(deployment, api=dc.replace(deployment.api, value=resource))
-    if from_command_line and resource != normalized_or_empty(file.get('api', '')):
+    file_api = normalized_or_empty(file.get('api', ''))
+    if from_command_line and resource != file_api:
         if not deployment.issuer.value:
-            raise ConfigRefused(f'{path} sets no issuer, so --api {resource} cannot be checked before a token is sent to it')
+            # Only a file setting token_command reaches here without an issuer,
+            # so login cannot fill it in: the reader adds it.
+            remedy = f'add issuer = "<URL of the login server that signs token_command\'s tokens>" to {path}'
+            if file_api:
+                remedy += f", or drop --api to use the file's api {file_api}"
+            raise ConfigRefused(f'{path} sets no issuer, so --api {resource} cannot be checked before a token is sent to it; {remedy}')
         require_trusted_issuer(resource, deployment.issuer.value, path, user_agent)
     return deployment
 
