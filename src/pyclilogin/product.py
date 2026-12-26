@@ -93,7 +93,7 @@ class Product:
     config_example_command: str = ''
     keyring_backend: Any = keyring
     platform: str = sys.platform
-    auth_group: str = deployment.AUTH_GROUP
+    auth_group: str = 'auth'
 
     @property
     def client_secret_variable(self):

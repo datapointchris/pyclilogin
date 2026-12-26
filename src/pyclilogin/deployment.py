@@ -56,10 +56,6 @@ from .provider import http_client
 # `Setting`. Every site that walks the keys reads them from here.
 KEYS = ('api', 'issuer', 'client_id')
 
-# The command group a CLI's login, logout, token and status live under, unless
-# its `Product` names another.
-AUTH_GROUP = 'auth'
-
 # The argv a broker's token command runs, set only in the file. A CLI whose file
 # names one is handed its tokens and never logs in, so it needs only `api`.
 TOKEN_COMMAND = 'token_command'
@@ -185,19 +181,13 @@ def client_id_for(product):
     return f'{product}-cli-{host}' if host else f'{product}-cli'
 
 
-def login_command_for(product):
-    """`<product> auth login`, the command filling a config file when nothing names another."""
-    return f'{product} {AUTH_GROUP} login'
-
-
-def load_deployment(product, api='', *, user_agent=USER_AGENT, product_keys=None, login_command=''):
+def load_deployment(product, api='', *, login_command, user_agent=USER_AGENT, product_keys=None):
     """The deployment every command talks to. `api` is the `--api` flag's value, and outranks the file's.
 
     `product_keys` is None to leave every key outside the login's to the
     product, or the product's own keys, to refuse any other. `login_command`
-    is what a refusal tells the user to run, `<product> auth login` where empty.
+    is what a refusal tells the user to run, the command that fills the file.
     """
-    login_command = login_command or login_command_for(product)
     path = config_path(product)
     file = read_config_file(path, product_keys)
     settings = {key: from_file(file, key, path) for key in KEYS}
@@ -218,7 +208,7 @@ def load_deployment(product, api='', *, user_agent=USER_AGENT, product_keys=None
     return deployment
 
 
-def deployment_for_login(product, api='', client_id='', *, user_agent=USER_AGENT, product_keys=None, login_command=''):
+def deployment_for_login(product, api='', client_id='', *, login_command, user_agent=USER_AGENT, product_keys=None):
     """The deployment a login authenticates against, filling in only what the file lacks.
 
     A value typed on the command line that differs from the file's is refused,
@@ -243,9 +233,7 @@ def deployment_for_login(product, api='', client_id='', *, user_agent=USER_AGENT
     elif api:
         api_setting = Setting(normalize_api(api), Source.COMMAND_LINE)
     else:
-        raise NotConfigured(
-            f'not configured: {path} sets no api; run `{login_command or login_command_for(product)} <url>`', Deployment(path)
-        )
+        raise NotConfigured(f'not configured: {path} sets no api; run `{login_command} <url>`', Deployment(path))
 
     if file.get('issuer'):
         issuer = from_file(file, 'issuer', path)

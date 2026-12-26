@@ -27,14 +27,15 @@ API = 'https://acme.example.test'
 ISSUER = 'https://auth.example.test'
 METADATA = f'{API}/.well-known/oauth-protected-resource'
 CONFIGURED = f'api = "{API}"\nissuer = "{ISSUER}"\nclient_id = "acme-cli-desk"\n'
+LOGIN_COMMAND = 'acme auth login'
 
 
 def load(api='', product_keys=()):
-    return load_deployment('acme', api, product_keys=product_keys)
+    return load_deployment('acme', api, login_command=LOGIN_COMMAND, product_keys=product_keys)
 
 
 def for_login(api='', client_id=''):
-    return deployment_for_login('acme', api, client_id)
+    return deployment_for_login('acme', api, client_id, login_command=LOGIN_COMMAND)
 
 
 class TestEveryCommandReadsTheFile:
@@ -51,7 +52,7 @@ class TestEveryCommandReadsTheFile:
             load()
         assert refused.value.deployment.missing() == ['issuer', 'client_id']
         assert refused.value.deployment.path == path
-        assert deployment.login_command_for('acme') in str(refused.value)
+        assert LOGIN_COMMAND in str(refused.value)
         assert refused.value.deployment.api.value == API
 
     def test_an_api_flag_naming_the_files_issuer_outranks_the_file(self, write_config, metadata):

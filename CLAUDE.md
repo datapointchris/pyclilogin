@@ -94,5 +94,6 @@ goclilogin ships no command layer, because its Go consumers' `auth` commands had
 already diverged before the core was extracted. The Python commands had one
 copy when this package was cut, so shipping them keeps a second CLI from
 starting a divergent copy. `add_auth_commands` takes what differs between CLIs
-as arguments: the `Product`, the root `--api` reader, the group's name and its
-help panel.
+as arguments: the `Product`, the root `--api` reader and the group's help panel.
+The group's name is the product's `auth_group`, the one name `login_command`
+builds from.

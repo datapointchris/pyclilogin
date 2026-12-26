@@ -143,14 +143,14 @@ def add_auth_commands(
     product: Product,
     *,
     api_flag: Callable[[], str] = lambda: '',
-    name: str = '',
     rich_help_panel: str | None = None,
 ) -> typer.Typer:
-    """Register `<name> auth login|logout|token|status` on an existing typer app, and return the group.
+    """Register `<cli> <auth_group> login|logout|token|status` on an existing typer app, and return the group.
 
-    The group is named `name`, or the product's `auth_group` where empty.
+    The group takes the product's `auth_group` as its name, so every refusal
+    naming `Product.login_command` names the command this registers.
     """
-    name = name or product.auth_group
+    name = product.auth_group
     cli = product.name
     auth = typer.Typer(
         name=name,
