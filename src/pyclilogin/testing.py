@@ -24,6 +24,8 @@ from __future__ import annotations
 import keyring.backend
 import keyring.errors
 
+from .store import ERR_SEC_ITEM_NOT_FOUND
+
 
 class MemoryKeyring(keyring.backend.KeyringBackend):
     """A working keyring: the three keyring calls over a dict.
@@ -46,5 +48,11 @@ class MemoryKeyring(keyring.backend.KeyringBackend):
 
     def delete_password(self, service, username):
         if (service, username) not in self.entries:
-            raise keyring.errors.PasswordDeleteError('not found')
+            # macOS's backend raises from an error carrying errSecItemNotFound,
+            # which the store reads as nothing stored. Raising the same way
+            # keeps this stand-in an empty keychain on a Mac host too.
+            try:
+                raise LookupError(ERR_SEC_ITEM_NOT_FOUND, 'Item not found')
+            except LookupError as error:
+                raise keyring.errors.PasswordDeleteError('not found') from error
         del self.entries[(service, username)]

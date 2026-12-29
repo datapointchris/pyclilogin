@@ -79,6 +79,12 @@ class TestALockedMacKeychain:
             store.load(CLIENT)
         assert 'locked' in refused.value.keyring_reason
 
+    def test_logout_refuses_rather_than_reporting_nothing_stored(self, tmp_path):
+        """The keychain entry outlives a refused delete, so the logout is not done."""
+        store = store_with(LockedKeychain(), tmp_path, platform='darwin')
+        with pytest.raises(KeyringRefused):
+            store.delete(CLIENT)
+
 
 class TestLogout:
     def test_it_clears_both_stores(self, tmp_path):

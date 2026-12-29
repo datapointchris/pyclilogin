@@ -190,7 +190,9 @@ no Secret Service, that is a mode-600 `token.json` in the state directory, and
 `auth login` says so. A macOS keychain locked to an SSH session is refused
 instead, with `security unlock-keychain` as the fix. A plaintext copy written
 there would outlive the lock. `TokenStore.delete` clears both stores, so a file
-token written before a host had a keyring cannot outlive the logout.
+token written before a host had a keyring cannot outlive the logout. A locked
+keychain that refuses the delete is refused the same way, so `auth logout`
+never reports nothing to remove while the keychain still holds the token.
 
 ## A service authenticates as itself, never as a person
 

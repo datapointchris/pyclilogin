@@ -104,7 +104,7 @@ class NotLoggedIn(LoginError):
 
 
 class KeyringRefused(LoginError):
-    """A keyring this host demonstrably has would not take the token."""
+    """A keyring this host demonstrably has would not take the token, or would not forget it."""
 
 
 class StoreFailed(LoginError):

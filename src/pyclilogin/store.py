@@ -27,6 +27,10 @@ session that cannot show the unlock dialog gets OSStatus -25308,
 it raises its generic error with the status as `args[0]`, wrapped in a
 `KeyringError`. `diagnose` walks the chain for that number. No message text is
 parsed, so nothing about it can drift with a wording change.
+
+A delete of an item the keychain does not hold fails the same way, with
+OSStatus -25300, `errSecItemNotFound`. `delete` reads that status as nothing
+stored, and every other failure of a keychain that exists as a refusal.
 """
 
 from __future__ import annotations
@@ -57,6 +61,7 @@ else:
 
 TOKEN_FILE = 'token.json'
 ERR_SEC_INTERACTION_NOT_ALLOWED = -25308
+ERR_SEC_ITEM_NOT_FOUND = -25300
 
 
 class Backend(enum.StrEnum):
@@ -156,6 +161,11 @@ def error_chain(error):
         error = error.__cause__ or error.__context__
 
 
+def carries_status(error, status):
+    """True when `error`, or an error it was raised from, carries the OSStatus `status`."""
+    return any(cause.args and cause.args[0] == status for cause in error_chain(error))
+
+
 def diagnose(platform, error):
     """Attribute a keyring failure before blaming either cause.
 
@@ -163,7 +173,7 @@ def diagnose(platform, error):
     branch runs in a test on any host.
     """
     if platform == 'darwin':
-        if any(cause.args and cause.args[0] == ERR_SEC_INTERACTION_NOT_ALLOWED for cause in error_chain(error)):
+        if carries_status(error, ERR_SEC_INTERACTION_NOT_ALLOWED):
             return Diagnosis(
                 Cause.LOCKED,
                 'the login keychain is locked and this session cannot prompt to unlock it'
@@ -305,13 +315,23 @@ class TokenStore:
     def delete(self, client_id):
         """Forget the token in both stores, so a file token cannot outlive the logout.
 
+        A keychain that exists and refuses the delete raises `KeyringRefused`,
+        even when the file held a token and was cleared. Its entry is still
+        there, so reporting the logout as done, or as nothing stored, would leave
+        a token the user believes is gone.
+
         This machine forgets the grant. The provider is not asked to revoke it.
         """
+        keyring_error = None
         try:
             self.backend.delete_password(self.service, client_id)
-            from_keyring = True
-        except KEYRING_FAILURES:
-            from_keyring = False
+        except KEYRING_FAILURES as error:
+            keyring_error = error
         from_file = self.file.delete(client_id)
-        if not (from_keyring or from_file):
+        if keyring_error is not None:
+            held_nothing = self.platform == 'darwin' and carries_status(keyring_error, ERR_SEC_ITEM_NOT_FOUND)
+            diagnosis = diagnose(self.platform, keyring_error)
+            if diagnosis.cause.keyring_present and not held_nothing:
+                raise KeyringRefused(diagnosis.reason)
+        if keyring_error is not None and not from_file:
             raise NotLoggedIn(client_id, login_command=self.login_command)
